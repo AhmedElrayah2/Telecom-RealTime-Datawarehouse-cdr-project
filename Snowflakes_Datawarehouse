@@ -1,0 +1,122 @@
+===========================================================
+-- 1. إعداد المستودع (Warehouse)
+-- =============================================================
+    CREATE OR REPLACE WAREHOUSE CDR_WH
+WITH WAREHOUSE_SIZE = 'Xlarge'
+AUTO_SUSPEND = 60
+AUTO_RESUME = TRUE;
+
+USE WAREHOUSE CDR_WH;
+
+-- =============================================================
+-- 2. إعداد قاعدة البيانات والـ Schema
+-- =============================================================
+CREATE OR REPLACE DATABASE CALL_DB;
+USE DATABASE CALL_DB;
+
+CREATE OR REPLACE SCHEMA CALL_SCHEMA;
+USE SCHEMA CALL_SCHEMA;
+
+-- =============================================================
+-- 3. إعداد الـ Stage (منطقة الهبوط للبيانات)
+-- =============================================================
+USE ROLE ACCOUNTADMIN;
+USE DATABASE CALL_DB;
+USE SCHEMA CALL_SCHEMA;
+-- =============================================================
+-- 1. إعداد المستودع (Warehouse)
+-- =============================================================
+SHOW STAGES IN SCHEMA CALL_DB;
+
+CREATE OR REPLACE STAGE CALL_DB.CALL_SCHEMA.MY_STRIMING_STAGE;
+
+-- =============================================================
+-- 4. ربط المفتاح العام (RSA Public Key) - اختياري للاتصال من Spark
+-- =============================================================
+ALTER USER MOHALI SET RSA_PUBLIC_KEY='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArPM9cl9XcpwZzV9DXb0k
+QQBAqcVSfn98hbbIocmQZ0L5ZTWqOOGkaYD5pUnRPLRoQQe+ZeuVhA1DTZMRjrUK
+oGxXsYIhnBoBbIWIdUZFVIgjjS0SjCouWavs0wD5tllnEN/j/uLshwV0esbnZsCP
+8808BLFxER+BpzPNXzpsnyFwqCux3XWJeiN47auAfy2YsBWvQyJn3w/GCnJ2IGkY
+tzvKkueQ4K0+//dXUC7/2HKrO1aEixyT40hStz2UsSwNXzDm1wXUFmamHeBqow1K
+6N148dTKurcCWFqhY6YaJ3lQo++JEpniWs+nu7u/nHDXzQKz1shpo+IHkX2k3Z3t
+cQIDAQAB';
+DESC USER MOHALI;
+
+-- =============================================================
+-- 5. إنشاء الجداول (الجدول الرئيسي + جدول التحميل + جدول السجل)
+-- =============================================================
+DROP TABLE CALL_DB.CALL_SCHEMA.CDR_TABLE;
+-- أ. الجدول الرئيسي (Main Table)
+CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.STAGE_TABLE(
+    Call_id STRING,
+    Caller_number number,
+    Callee_number number,
+    Call_type string,
+    Duration_seconds number(10,2),
+    Cell_tower_id STRING,
+   Status  STRING
+);
+
+
+select*  from CALL_DB.CALL_SCHEMA.CDR_TABLE;
+
+
+CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.CDR_TABLE (
+    Call_id STRING,
+    Caller_number number,
+    Callee_number number,
+    Call_type string,
+    Duration_seconds number(10,2),
+    Cell_tower_id STRING,
+   Status  STRING);
+-- ج. جدول السجل (Audit Log) - لتسجيل العمليات
+CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.AUDIT_LOG1(
+    log_time TIMESTAMP_NTZ,
+    task_name STRING,
+    status STRING,
+    rows_count number
+);
+
+-- =============================================================
+-- 6. إنشاء الـ Task (Incremental Load) - يعمل كل دقيقة
+-- =============================================================
+CREATE OR REPLACE TASK CALL_DB.CALL_SCHEMA.INCREMENTAL_LOAD_TASK
+    WAREHOUSE = CDR_WH
+    SCHEDULE = '1 minute'  -- (تم التصحيح: الحد الأدنى دقيقة واحدة)
+AS
+BEGIN
+    -- 1. دمج البيانات الجديدة (منع التكرار باستخدام MERGE)
+    MERGE INTO CALL_DB.CALL_SCHEMA.CDR_TABLE AS target
+    USING CALL_DB.CALL_SCHEMA.STAGE_TABLE source  -- (تمت إضافة AS)
+    ON target.Call_id = source.Call_id
+    WHEN NOT MATCHED THEN
+        INSERT (Call_id, Caller_number, Callee_number, Call_type, Duration_seconds, Cell_tower_id, Status)
+        VALUES (source.Call_id, source.Caller_number, source.Callee_number, source.Call_type, source.Duration_seconds, source.Cell_tower_id, source.Status); -- (تم حذف الفاصلة الزائدة)
+
+    -- 2. تسجيل العملية في جدول السجل
+    INSERT INTO CALL_DB.CALL_SCHEMA.AUDIT_LOG1
+    VALUES (
+        CURRENT_TIMESTAMP(),
+        'increment_load_task',
+        'SUCCESS',
+        (SELECT COUNT(*) FROM CALL_DB.CALL_SCHEMA.STAGE_TABLE) -- (تم التصحيح: من STAGE_CDR وليس new_table)
+    );
+   
+    -- 3. تفريغ جدول التحميل (استعداداً للدورة التالية)
+    TRUNCATE TABLE CALL_DB.CALL_SCHEMA.STAGE_TABL;
+END;
+
+-- =============================================================
+-- 7. تفعيل الـ Task (مهم جداً ليعمل)
+-- =============================================================
+ALTER TASK CALL_DB.CALL_SCHEMA.INCREMENTAL_LOAD_TASK RESUME;
+
+execute task CALL_DB.CALL_SCHEMA.INCREMENTAL_LOAD_TASK;
+
+select*  from CALL_DB.CALL_SCHEMA.CDR_TABLE;
+
+
+select count(*) from CALL_DB.CALL_SCHEMA.STAGE_TABLE;
+
+
+select * from CALL_DB.CALL_SCHEMA.AUDIT_LOG1;
