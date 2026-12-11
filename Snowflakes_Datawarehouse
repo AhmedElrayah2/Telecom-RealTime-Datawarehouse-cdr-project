@@ -48,13 +48,13 @@ DESC USER MOHALI;
 DROP TABLE CALL_DB.CALL_SCHEMA.CDR_TABLE;
 -- أ. الجدول الرئيسي (Main Table)
 CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.STAGE_TABLE(
-    Call_id STRING,
-    Caller_number number,
-    Callee_number number,
+    Call_id STRING not null,
+    Caller_number string ,
+    Callee_number string ,
     Call_type string,
     Duration_seconds number(10,2),
-    Cell_tower_id STRING,
-   Status  STRING
+    Cell_tower_id STRING not null ,
+   Status  STRING not null
 );
 
 
@@ -62,13 +62,14 @@ select*  from CALL_DB.CALL_SCHEMA.CDR_TABLE;
 
 
 CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.CDR_TABLE (
-    Call_id STRING,
-    Caller_number number,
-    Callee_number number,
+    Call_id STRING not null,
+    Caller_number string ,
+    Callee_number string ,
     Call_type string,
     Duration_seconds number(10,2),
-    Cell_tower_id STRING,
-   Status  STRING);
+    Cell_tower_id STRING not null ,
+   Status  STRING not null
+);
 -- ج. جدول السجل (Audit Log) - لتسجيل العمليات
 CREATE OR REPLACE TABLE CALL_DB.CALL_SCHEMA.AUDIT_LOG1(
     log_time TIMESTAMP_NTZ,
